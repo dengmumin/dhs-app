@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">DHS 工具箱</string>
+    <string name="title_activity_main">DHS 工具箱</string>
+    <string name="package_name">com.dengmumin.dhsapp</string>
+    <string name="custom_url_scheme">com.dengmumin.dhsapp</string>
+</resources>

@@ -1,0 +1,151 @@
+name: Publish installers
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: node scripts/check-release-version.mjs "$RELEASE_TAG"
+      - run: npm ci
+      - run: npm run harmony:sync
+
+  windows:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run windows:build
+      - name: Stage Windows installer
+        shell: pwsh
+        run: |
+          $bundle = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter *.exe)
+          if ($bundle.Count -ne 1) { throw 'Expected one Windows installer' }
+          New-Item artifacts -ItemType Directory | Out-Null
+          Copy-Item -LiteralPath $bundle[0].FullName -Destination artifacts/DHS-Windows-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-windows
+          path: artifacts/DHS-Windows-Setup.exe
+          if-no-files-found: error
+
+  android:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Load Android signing credentials
+        id: signing
+        env:
+          KEYSTORE: ${{ secrets.DHS_ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.DHS_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE" && -z "$KEYSTORE_PASSWORD" ]]; then
+            echo '::notice::Android signing credentials are unavailable'
+            exit 0
+          fi
+          if [[ -z "$KEYSTORE" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo '::error::Both Android signing secrets must be set'
+            exit 1
+          fi
+          umask 077
+          echo "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/dhs-signing.p12"
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.signing.outputs.ready == 'true'
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v4
+        if: steps.signing.outputs.ready == 'true'
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v4
+        if: steps.signing.outputs.ready == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build signed APK
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          DHS_SIGNING_FILE: ${{ runner.temp }}/dhs-signing.p12
+          DHS_SIGNING_PASSWORD: ${{ secrets.DHS_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          npm ci
+          npm run android:sync
+          cd android
+          bash gradlew --no-daemon assembleRelease
+          mkdir -p ../artifacts
+          cp app/build/outputs/apk/release/app-release.apk ../artifacts/DHS-Android.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify ../artifacts/DHS-Android.apk
+      - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.ready == 'true'
+        with:
+          name: installer-android
+          path: artifacts/DHS-Android.apk
+          if-no-files-found: error
+      - name: Remove runner keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/dhs-signing.p12"
+
+  publish:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: artifacts
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test -s artifacts/DHS-Windows-Setup.exe
+          if ! gh release view "$RELEASE_TAG" --json isDraft >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --verify-tag --draft --title "DHS 工具箱 $RELEASE_TAG" --generate-notes
+          fi
+          published=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+          for installer in artifacts/*; do
+            if ! grep -Fxq "$(basename "$installer")" <<< "$published"; then
+              gh release upload "$RELEASE_TAG" "$installer"
+            fi
+          done
+          if [[ $(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft) == true ]]; then
+            gh release edit "$RELEASE_TAG" --draft=false --latest
+          fi

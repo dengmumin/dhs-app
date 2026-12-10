@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-harmony/
+src-tauri/target/
+harmony/.hvigor/
+harmony/.idea/
+harmony/**/build/
+harmony/**/oh_modules/
+harmony/local.properties
+harmony/entry/src/main/resources/rawfile/index.html
+harmony/signing/
+*.p12
+*.jks
+*.keystore

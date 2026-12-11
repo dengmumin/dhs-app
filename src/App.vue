@@ -1,11 +1,27 @@
 <script setup lang="ts">
 import { CalendarDays, FileSpreadsheet, NotebookPen } from 'lucide-vue-next'
-import { ref } from 'vue'
+import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import AppUpdates from './AppUpdates.vue'
 import ManualPlanner from './ManualPlanner.vue'
 import WeeklyExcel from './WeeklyExcel.vue'
+import type { SharedWorkbook } from './native'
 
 const page = ref<'excel' | 'manual'>('excel')
+const sharedWorkbook = shallowRef<SharedWorkbook>()
+
+function receiveSharedWorkbook() {
+  const payload = window.DhsNative?.takeSharedWorkbook?.()
+  if (!payload) return
+
+  sharedWorkbook.value = JSON.parse(payload) as SharedWorkbook
+  page.value = 'excel'
+}
+
+onMounted(() => {
+  window.addEventListener('dhs-shared-workbook', receiveSharedWorkbook)
+  receiveSharedWorkbook()
+})
+onUnmounted(() => window.removeEventListener('dhs-shared-workbook', receiveSharedWorkbook))
 </script>
 
 <template>
@@ -26,7 +42,7 @@ const page = ref<'excel' | 'manual'>('excel')
       <div class="rail-footer"><p class="local-status"><span></span>文件在本机处理</p><AppUpdates /></div>
     </aside>
     <KeepAlive>
-      <WeeklyExcel v-if="page === 'excel'" />
+      <WeeklyExcel v-if="page === 'excel'" :shared-workbook="sharedWorkbook" @shared-handled="sharedWorkbook = undefined" />
       <ManualPlanner v-else />
     </KeepAlive>
   </div>

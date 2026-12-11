@@ -5,6 +5,7 @@ import { buffer, util } from '@kit.ArkTS'
 import { common } from '@kit.AbilityKit'
 import { uniformTypeDescriptor } from '@kit.ArkData'
 import { systemShare } from '@kit.ShareKit'
+import { listenForSharedWorkbook, takeSharedWorkbook } from '../SharedWorkbook'
 
 const FILE_NOT_FOUND = 13900002
 
@@ -65,6 +66,10 @@ class DhsNativeBridge {
 
   status(): string {
     return this.saveStatus
+  }
+
+  takeSharedWorkbook(): string {
+    return takeSharedWorkbook()
   }
 
   openUpdate(): boolean {
@@ -158,8 +163,21 @@ struct Index {
       const documentPicker = new picker.DocumentViewPicker(context)
       this.documentPicker = documentPicker
       this.bridge = new DhsNativeBridge(new PlannerStorage(context.filesDir), documentPicker, context as common.UIAbilityContext)
+      listenForSharedWorkbook(() => this.notifySharedWorkbook())
       this.storageReady = true
     }
+  }
+
+  aboutToDisappear(): void {
+    listenForSharedWorkbook()
+  }
+
+  onPageShow(): void {
+    this.notifySharedWorkbook()
+  }
+
+  private notifySharedWorkbook(): void {
+    this.controller.runJavaScript("window.dispatchEvent(new Event('dhs-shared-workbook'))").catch(() => {})
   }
 
   private async selectWorkbook(result: FileSelectorResult): Promise<void> {
@@ -181,9 +199,10 @@ struct Index {
         .javaScriptProxy({
           object: this.bridge!,
           name: 'DhsNative',
-          methodList: ['read', 'write', 'save', 'share', 'status', 'openUpdate'],
+          methodList: ['read', 'write', 'save', 'share', 'status', 'openUpdate', 'takeSharedWorkbook'],
           controller: this.controller
         })
+        .onPageEnd(() => this.notifySharedWorkbook())
         .onShowFileSelector((event) => {
           this.selectWorkbook(event.result)
           return true

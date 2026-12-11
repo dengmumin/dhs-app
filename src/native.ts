@@ -1,5 +1,7 @@
 export {}
 
+export type SharedWorkbook = { name: string; content: string } | { error: string }
+
 declare global {
   interface Window {
     DhsNative?: {
@@ -9,6 +11,7 @@ declare global {
       share(name: string, content: string): boolean
       status(): 'pending' | 'saved' | 'shared' | 'cancelled' | 'error'
       openUpdate(): boolean
+      takeSharedWorkbook?(): string
     }
   }
 }

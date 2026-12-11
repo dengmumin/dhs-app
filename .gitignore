@@ -4,6 +4,7 @@ dist-harmony/
 src-tauri/target/
 harmony/.hvigor/
 harmony/.idea/
+harmony/.sign/
 harmony/**/build/
 harmony/**/oh_modules/
 harmony/local.properties

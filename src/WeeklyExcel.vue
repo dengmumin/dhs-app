@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ArrowDown, ArrowUp, CalendarRange, ClipboardCopy, Download, FileSpreadsheet, FileUp, Plus, Share2, X } from 'lucide-vue-next'
 import { dayMs, groups, inferWeek, iso, monday, parseIso, suggest } from './weekly-excel/schedule.js'
 import { fields, headers, readRows, writeRows } from './weekly-excel/workbook.js'
 import { saveWorkbook, shareWorkbook, workbookShareMode } from './weekly-excel/download'
 import type { GroupId, WorkbookRow, WorkbookValues } from './weekly-excel/types'
+import type { SharedWorkbook } from './native'
+
+const props = defineProps<{ sharedWorkbook?: SharedWorkbook }>()
+const emit = defineEmits<{ sharedHandled: [] }>()
 
 type Entry = WorkbookRow & { id: number; group: GroupId | null }
 type ReviewRow = { entry: Entry; issues: string[] }
@@ -24,6 +28,8 @@ const exportError = ref('')
 const exportStatus = ref('')
 const busy = ref<'reading' | 'saving' | 'sharing' | null>(null)
 const shareMode = workbookShareMode()
+const canReceiveChatFiles = !!window.DhsNative?.takeSharedWorkbook
+const showChatHelp = ref(false)
 const dragging = ref(false)
 const draft = ref<(WorkbookValues & { group: GroupId | null })>()
 const draftEntry = ref<Entry>()
@@ -78,6 +84,24 @@ async function importFile(file: File | undefined) {
     busy.value = null
   }
 }
+
+watch([() => props.sharedWorkbook, busy], ([shared, operation]) => {
+  if (!shared || operation) return
+
+  emit('sharedHandled')
+  if ('error' in shared) {
+    importError.value = shared.error
+    return
+  }
+
+  showChatHelp.value = false
+  try {
+    const content = Uint8Array.from(atob(shared.content), char => char.charCodeAt(0))
+    void importFile(new File([content], shared.name))
+  } catch {
+    importError.value = '无法读取分享的 Excel，请重新分享文件。'
+  }
+}, { immediate: true })
 
 function selectFile(event: Event) {
   const control = event.target as HTMLInputElement
@@ -201,6 +225,14 @@ async function exportWorkbook(action: 'save' | 'share') {
         <button type="button" class="button primary" :disabled="!!busy" @click="input?.click()">
           {{ busy === 'reading' ? '正在读取…' : sourceName ? '更换 Excel 文件' : '选择 Excel 文件' }}
         </button>
+        <button
+          v-if="canReceiveChatFiles" type="button" class="button secondary"
+          aria-controls="chat-import-help" :aria-expanded="showChatHelp" @click="showChatHelp = !showChatHelp"
+        >从微信或企微导入</button>
+        <p v-if="showChatHelp" id="chat-import-help">
+          在微信或企业微信中打开 .xlsx 附件，点「分享」或「用其他应用打开」，选择「DHS 工具箱」。
+          如果列表没有显示本应用，请先保存附件，再选择 Excel 文件。
+        </p>
       </div>
       <p v-if="importError" class="error" role="alert">{{ importError }}</p>
       <ul v-if="importWarnings.length" class="import-warnings">

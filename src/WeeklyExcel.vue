@@ -6,6 +6,7 @@ import { fields, headers, readRows, writeRows } from './weekly-excel/workbook.js
 import { saveWorkbook, shareWorkbook, workbookShareMode } from './weekly-excel/download'
 import type { GroupId, WorkbookRow, WorkbookValues } from './weekly-excel/types'
 import { isAndroid, type SharedWorkbook } from './native'
+import { isWeb } from './weekly-excel/web-share'
 
 const props = defineProps<{ sharedWorkbook?: SharedWorkbook }>()
 const emit = defineEmits<{ sharedHandled: [] }>()
@@ -28,7 +29,8 @@ const exportError = ref('')
 const exportStatus = ref('')
 const busy = ref<'reading' | 'saving' | 'sharing' | null>(null)
 const shareMode = workbookShareMode()
-const canReceiveChatFiles = isAndroid || !!window.DhsNative?.takeSharedWorkbook
+const canReceiveChatFiles = isWeb || isAndroid || !!window.DhsNative?.takeSharedWorkbook
+const installedWebApp = isWeb && window.matchMedia('(display-mode: standalone)').matches
 const showChatHelp = ref(false)
 const dragging = ref(false)
 const draft = ref<(WorkbookValues & { group: GroupId | null })>()
@@ -95,6 +97,11 @@ watch([() => props.sharedWorkbook, busy], ([shared, operation]) => {
   }
 
   showChatHelp.value = false
+  if (shared instanceof File) {
+    void importFile(shared)
+    return
+  }
+
   try {
     const content = Uint8Array.from(atob(shared.content), char => char.charCodeAt(0))
     void importFile(new File([content], shared.name))
@@ -230,7 +237,11 @@ async function exportWorkbook(action: 'save' | 'share') {
           aria-controls="chat-import-help" :aria-expanded="showChatHelp" @click="showChatHelp = !showChatHelp"
         >从微信或企微导入</button>
         <p v-if="showChatHelp" id="chat-import-help">
-          在微信或企业微信中打开 .xlsx 附件，点「分享」或「用其他应用打开」，选择「DHS 工具箱」。
+          <template v-if="isWeb">
+            <template v-if="!installedWebApp">请先用 Android Chrome 打开本网站，在浏览器菜单中安装「DHS 工具箱网页版」。</template>
+            在微信或企业微信中打开 .xlsx 附件，点「分享」并选择「DHS 工具箱网页版」。
+          </template>
+          <template v-else>在微信或企业微信中打开 .xlsx 附件，点「分享」或「用其他应用打开」，选择「DHS 工具箱」。</template>
           如果列表没有显示本应用，请先保存附件，再选择 Excel 文件。
         </p>
       </div>

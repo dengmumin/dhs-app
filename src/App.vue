@@ -5,6 +5,7 @@ import AppUpdates from './AppUpdates.vue'
 import ManualPlanner from './ManualPlanner.vue'
 import WeeklyExcel from './WeeklyExcel.vue'
 import { androidWorkbook, isAndroid, type SharedWorkbook } from './native'
+import { initializeWebShare, isWeb } from './weekly-excel/web-share'
 
 const page = ref<'excel' | 'manual'>('excel')
 const sharedWorkbook = shallowRef<SharedWorkbook>()
@@ -32,6 +33,12 @@ async function receiveAndroidWorkbook() {
 
 onMounted(() => {
   mounted = true
+  if (isWeb) {
+    void initializeWebShare().then(workbook => {
+      if (mounted && workbook) showSharedWorkbook(workbook)
+    })
+    return
+  }
   if (isAndroid) {
     androidListener = androidWorkbook.addListener('sharedWorkbookAvailable', receiveAndroidWorkbook)
     void androidListener.then(() => {

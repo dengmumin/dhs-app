@@ -18,6 +18,8 @@
 
 [GitHub Releases](https://github.com/dengmumin/dhs-app/releases)
 
+[网页版](https://dengmumin.github.io/dhs-app/)支持选择或拖入本机 Excel 文件。在 Android Chrome 的浏览器菜单中安装「DHS 工具箱网页版」后，可以从微信或企业微信的系统分享菜单导入单个 25 MB 以内的 `.xlsx` 附件。文件在浏览器内处理。
+
 ## 本地运行
 
 安装 Node.js 20.19+ 或 22.12+，在仓库根目录运行。

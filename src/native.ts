@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 
-export type SharedWorkbook = { name: string; content: string } | { error: string }
+export type SharedWorkbook = File | { name: string; content: string } | { error: string }
 
 interface AndroidWorkbookBridge {
   save(options: { name: string; content: string }): Promise<{ cancelled: boolean }>

@@ -2,18 +2,23 @@ package com.dengmumin.dhsapp;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 import android.util.Base64;
 import androidx.activity.result.ActivityResult;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.UUID;
 
 @CapacitorPlugin(name = "DhsWorkbookSaver")
 public class WorkbookSaverPlugin extends Plugin {
@@ -30,6 +35,44 @@ public class WorkbookSaverPlugin extends Plugin {
             call.resolve();
         } catch (ActivityNotFoundException exception) {
             call.reject("No browser is available", exception);
+        }
+    }
+
+    @PluginMethod
+    public void share(PluginCall call) {
+        String name = call.getString("name");
+        String content = call.getString("content");
+        if (name == null || !name.endsWith(".xlsx") || name.contains("/") || name.contains("\\") || content == null) {
+            call.reject("A valid Excel filename and content are required");
+            return;
+        }
+
+        try {
+            byte[] bytes = Base64.decode(content, Base64.DEFAULT);
+            File root = new File(getContext().getCacheDir(), "shared-workbooks");
+            File folder = new File(root, UUID.randomUUID().toString());
+            if (!folder.mkdirs()) throw new IOException("Could not create a sharing folder");
+            File workbook = new File(folder, name);
+            try (OutputStream stream = new FileOutputStream(workbook)) {
+                stream.write(bytes);
+            }
+
+            Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", workbook);
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType(XLSX_MIME);
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            intent.setClipData(ClipData.newUri(getContext().getContentResolver(), name, uri));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            getActivity().runOnUiThread(() -> {
+                try {
+                    getActivity().startActivity(Intent.createChooser(intent, "分享 Excel"));
+                    call.resolve();
+                } catch (ActivityNotFoundException | SecurityException exception) {
+                    call.reject("The share panel could not be opened", exception);
+                }
+            });
+        } catch (IOException | IllegalArgumentException | SecurityException exception) {
+            call.reject("Could not prepare the workbook for sharing", exception);
         }
     }
 

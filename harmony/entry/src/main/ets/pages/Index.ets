@@ -1,8 +1,10 @@
 import { webview } from '@kit.ArkWeb'
-import { fileIo, picker } from '@kit.CoreFileKit'
+import { fileIo, fileUri, picker } from '@kit.CoreFileKit'
 import { BusinessError } from '@kit.BasicServicesKit'
-import { buffer } from '@kit.ArkTS'
+import { buffer, util } from '@kit.ArkTS'
 import { common } from '@kit.AbilityKit'
+import { uniformTypeDescriptor } from '@kit.ArkData'
+import { systemShare } from '@kit.ShareKit'
 
 const FILE_NOT_FOUND = 13900002
 
@@ -82,6 +84,36 @@ class DhsNativeBridge {
     return true
   }
 
+  share(name: string, content: string): boolean {
+    if (this.saveStatus === 'pending' || !name.endsWith('.xlsx') || name.includes('/') || name.includes('\\')) {
+      return false
+    }
+    this.saveStatus = 'pending'
+    this.shareFile(name, content)
+    return true
+  }
+
+  private async shareFile(name: string, content: string): Promise<void> {
+    try {
+      const folder = this.context.tempDir + '/dhs-workbook-' + util.generateRandomUUID()
+      const path = folder + '/' + name
+      await fileIo.mkdir(folder)
+      await this.writeWorkbook(path, content, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY)
+      const data = new systemShare.SharedData({
+        utd: uniformTypeDescriptor.getUniformDataTypeByFilenameExtension('.xlsx'),
+        uri: fileUri.getUriFromPath(path)
+      })
+      const controller = new systemShare.ShareController(data)
+      await controller.show(this.context, {
+        previewMode: systemShare.SharePreviewMode.DEFAULT,
+        selectionMode: systemShare.SelectionMode.SINGLE
+      })
+      this.saveStatus = 'shared'
+    } catch {
+      this.saveStatus = 'error'
+    }
+  }
+
   private async saveFile(name: string, content: string): Promise<void> {
     try {
       const options = new picker.DocumentSaveOptions()
@@ -91,22 +123,23 @@ class DhsNativeBridge {
         this.saveStatus = 'cancelled'
         return
       }
-      const bytes = buffer.from(content, 'base64')
-      const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)
-      const file = await fileIo.open(destinations[0], fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC)
-      try {
-        const written = await fileIo.write(file.fd, data)
-        if (written !== data.byteLength) {
-          this.saveStatus = 'error'
-          return
-        }
-        await fileIo.fsync(file.fd)
-      } finally {
-        await fileIo.close(file)
-      }
+      await this.writeWorkbook(destinations[0], content, fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC)
       this.saveStatus = 'saved'
     } catch {
       this.saveStatus = 'error'
+    }
+  }
+
+  private async writeWorkbook(path: string, content: string, mode: number): Promise<void> {
+    const bytes = buffer.from(content, 'base64')
+    const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)
+    const file = await fileIo.open(path, mode)
+    try {
+      const written = await fileIo.write(file.fd, data)
+      if (written !== data.byteLength) throw new Error('Incomplete Excel write')
+      await fileIo.fsync(file.fd)
+    } finally {
+      await fileIo.close(file)
     }
   }
 }
@@ -148,7 +181,7 @@ struct Index {
         .javaScriptProxy({
           object: this.bridge!,
           name: 'DhsNative',
-          methodList: ['read', 'write', 'save', 'status', 'openUpdate'],
+          methodList: ['read', 'write', 'save', 'share', 'status', 'openUpdate'],
           controller: this.controller
         })
         .onShowFileSelector((event) => {

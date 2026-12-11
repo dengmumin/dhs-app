@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { ArrowDown, ArrowUp, CalendarRange, Download, FileSpreadsheet, FileUp, Plus, X } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, CalendarRange, ClipboardCopy, Download, FileSpreadsheet, FileUp, Plus, Share2, X } from 'lucide-vue-next'
 import { dayMs, groups, inferWeek, iso, monday, parseIso, suggest } from './weekly-excel/schedule.js'
 import { fields, headers, readRows, writeRows } from './weekly-excel/workbook.js'
-import { saveWorkbook } from './weekly-excel/download'
+import { saveWorkbook, shareWorkbook, workbookShareMode } from './weekly-excel/download'
 import type { GroupId, WorkbookRow, WorkbookValues } from './weekly-excel/types'
 
 type Entry = WorkbookRow & { id: number; group: GroupId | null }
@@ -22,7 +22,8 @@ const importWarnings = ref<string[]>([])
 const importError = ref('')
 const exportError = ref('')
 const exportStatus = ref('')
-const busy = ref<'reading' | 'saving' | null>(null)
+const busy = ref<'reading' | 'saving' | 'sharing' | null>(null)
+const shareMode = workbookShareMode()
 const dragging = ref(false)
 const draft = ref<(WorkbookValues & { group: GroupId | null })>()
 const draftEntry = ref<Entry>()
@@ -149,20 +150,30 @@ function moveEntry(bucket: Bucket, position: number, offset: number) {
   entries.value = reordered
 }
 
-async function download() {
+async function exportWorkbook(action: 'save' | 'share') {
   if (busy.value || pending.value || !entries.value.length) return
-  busy.value = 'saving'
+  busy.value = action === 'save' ? 'saving' : 'sharing'
   exportError.value = ''
   exportStatus.value = ''
   try {
     const rows = buckets.value.flatMap(bucket => bucket.id === 'pending'
       ? [] : [{ id: bucket.id, label: bucket.label, rows: bucket.rows.map(({ entry }) => entry) }])
     const filename = sourceName.value.replace(/\.xlsx$/i, '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 110)
-    const result = await saveWorkbook(writeRows(rows), `${filename || '周计划'}-整理版.xlsx`)
-    exportStatus.value = result === 'saved' ? '整理版 Excel 已保存。' :
-      result === 'downloaded' ? '已发起下载，请查看浏览器下载记录。' : '已取消保存。'
+    const file = writeRows(rows)
+    const name = `${filename || '周计划'}-整理版.xlsx`
+    if (action === 'share') {
+      const result = await shareWorkbook(file, name)
+      if (result === 'copied') exportStatus.value = '已复制 Excel 附件。在微信或企业微信聊天窗口按 Ctrl+V。'
+      if (result === 'shared') exportStatus.value = '请在系统分享面板中选择微信或企业微信。'
+    } else {
+      const result = await saveWorkbook(file, name)
+      exportStatus.value = result === 'saved' ? '整理版 Excel 已保存。' :
+        result === 'downloaded' ? '已发起下载，请查看浏览器下载记录。' : '已取消保存。'
+    }
   } catch {
-    exportError.value = '无法保存整理版 Excel，请检查目标位置或更换位置后重试。'
+    exportError.value = action === 'share'
+      ? '无法分享 Excel。可以先导出文件，再从微信或企业微信添加附件。'
+      : '无法保存整理版 Excel，请检查目标位置或更换位置后重试。'
   } finally {
     busy.value = null
   }
@@ -205,7 +216,12 @@ async function download() {
         </div>
         <div class="review-actions">
           <button class="button secondary" type="button" :disabled="!!busy" @click="openEditor('add')"><Plus :size="17" aria-hidden="true" />新增事项</button>
-          <button class="button primary" type="button" :disabled="!!busy || !!pending || !entries.length" @click="download">
+          <button v-if="shareMode" class="button secondary" type="button" :disabled="!!busy || !!pending || !entries.length" @click="exportWorkbook('share')">
+            <ClipboardCopy v-if="shareMode === 'copy'" :size="17" aria-hidden="true" />
+            <Share2 v-else :size="17" aria-hidden="true" />
+            {{ busy === 'sharing' ? '正在准备…' : shareMode === 'copy' ? '复制 Excel 附件' : '分享 Excel' }}
+          </button>
+          <button class="button primary" type="button" :disabled="!!busy || !!pending || !entries.length" @click="exportWorkbook('save')">
             <Download :size="17" aria-hidden="true" />{{ busy === 'saving' ? '等待保存…' : '导出整理版 Excel' }}
           </button>
         </div>

@@ -1,13 +1,7 @@
-import { Capacitor, registerPlugin } from '@capacitor/core'
+import { androidWorkbook, isAndroid } from '../native'
 
 type SaveResult = 'saved' | 'cancelled' | 'downloaded'
 type ShareResult = 'shared' | 'copied' | 'cancelled'
-
-interface AndroidWorkbookSaver {
-  save(options: { name: string; content: string }): Promise<{ cancelled: boolean }>
-  share(options: { name: string; content: string }): Promise<void>
-  openUpdate(): Promise<void>
-}
 
 declare global {
   interface Window {
@@ -19,18 +13,16 @@ declare global {
   }
 }
 
-const android = registerPlugin<AndroidWorkbookSaver>('DhsWorkbookSaver')
-
 export function workbookShareMode(): 'copy' | 'share' | null {
   if (window.__TAURI__) return 'copy'
-  if (window.DhsNative || Capacitor.getPlatform() === 'android' || typeof navigator.share === 'function') {
+  if (window.DhsNative || isAndroid || typeof navigator.share === 'function') {
     return 'share'
   }
   return null
 }
 
 export function openAndroidUpdate(): Promise<void> {
-  return android.openUpdate()
+  return androidWorkbook.openUpdate()
 }
 
 function base64(file: Blob): Promise<string> {
@@ -61,8 +53,8 @@ export async function shareWorkbook(file: Blob, name: string): Promise<ShareResu
     await tauri.core.invoke('copy_weekly_workbook', { name, content: await base64(file) })
     return 'copied'
   }
-  if (Capacitor.getPlatform() === 'android') {
-    await android.share({ name, content: await base64(file) })
+  if (isAndroid) {
+    await androidWorkbook.share({ name, content: await base64(file) })
     return 'shared'
   }
 
@@ -91,8 +83,8 @@ export async function saveWorkbook(file: Blob, name: string): Promise<SaveResult
     return await tauri.core.invoke('save_weekly_workbook', { name, content: await base64(file) })
       ? 'saved' : 'cancelled'
   }
-  if (Capacitor.getPlatform() === 'android') {
-    const result = await android.save({ name, content: await base64(file) })
+  if (isAndroid) {
+    const result = await androidWorkbook.save({ name, content: await base64(file) })
     return result.cancelled ? 'cancelled' : 'saved'
   }
 

@@ -3,27 +3,124 @@ package com.dengmumin.dhsapp;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ContentResolver;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
+import android.os.Process;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
+import androidx.core.content.IntentCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Locale;
 import java.util.UUID;
 
 @CapacitorPlugin(name = "DhsWorkbookSaver")
 public class WorkbookSaverPlugin extends Plugin {
     private static final String XLSX_MIME =
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    private static final int MAX_WORKBOOK_BYTES = 25 * 1024 * 1024;
+    private static final String INVALID_WORKBOOK = "请一次分享一个 25 MB 以内的 .xlsx 文件。";
+    private Intent pendingWorkbook;
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        if (!Intent.ACTION_SEND.equals(intent.getAction()) && !Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        execute(() -> {
+            pendingWorkbook = intent;
+            notifyListeners("sharedWorkbookAvailable", new JSObject(), true);
+        });
+    }
+
+    @PluginMethod
+    public void takeSharedWorkbook(PluginCall call) {
+        Intent intent = pendingWorkbook;
+        pendingWorkbook = null;
+        if (intent == null) {
+            call.resolve();
+            return;
+        }
+
+        JSObject workbook;
+        try {
+            workbook = readSharedWorkbook(intent);
+        } catch (IOException | RuntimeException exception) {
+            workbook = new JSObject().put("error", "无法读取分享的 Excel，请重新分享文件。");
+        }
+        call.resolve(new JSObject().put("workbook", workbook));
+    }
+
+    private JSObject readSharedWorkbook(Intent intent) throws IOException {
+        Uri uri = sharedUri(intent);
+        if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
+            return new JSObject().put("error", INVALID_WORKBOOK);
+        }
+        // The exported activity may only read a URI for which Android granted access.
+        if (getContext().checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                != PackageManager.PERMISSION_GRANTED) {
+            throw new IOException("Missing read grant for shared workbook");
+        }
+
+        ContentResolver resolver = getContext().getContentResolver();
+        String name = workbookName(resolver, uri, intent.getType());
+        if (name == null) return new JSObject().put("error", INVALID_WORKBOOK);
+
+        try (InputStream input = resolver.openInputStream(uri); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            if (input == null) throw new IOException("The shared workbook could not be opened");
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                if (count > MAX_WORKBOOK_BYTES - output.size()) return new JSObject().put("error", INVALID_WORKBOOK);
+                output.write(buffer, 0, count);
+            }
+            if (output.size() == 0) return new JSObject().put("error", INVALID_WORKBOOK);
+            String content = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP);
+            return new JSObject().put("name", name).put("content", content);
+        }
+    }
+
+    private static Uri sharedUri(Intent intent) {
+        if (Intent.ACTION_VIEW.equals(intent.getAction())) return intent.getData();
+        ClipData clip = intent.getClipData();
+        if (clip != null && clip.getItemCount() != 1) return null;
+        Uri stream = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri.class);
+        return stream != null || clip == null ? stream : clip.getItemAt(0).getUri();
+    }
+
+    private static String workbookName(ContentResolver resolver, Uri uri, String sharedType) {
+        try (Cursor cursor = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int displayName = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (displayName != -1) {
+                    String name = cursor.getString(displayName);
+                    if (name != null && !name.isEmpty()) return isWorkbook(name) ? name : null;
+                }
+            }
+        } catch (UnsupportedOperationException | IllegalArgumentException ignored) {
+            // Some providers expose a stream without display-name metadata.
+        }
+        String name = uri.getLastPathSegment();
+        if (name != null && isWorkbook(name)) return name;
+        return XLSX_MIME.equals(sharedType) ? "聊天附件.xlsx" : null;
+    }
+
+    private static boolean isWorkbook(String name) {
+        return name.toLowerCase(Locale.ROOT).endsWith(".xlsx") && !name.contains("/") && !name.contains("\\");
+    }
 
     @PluginMethod
     public void openUpdate(PluginCall call) {

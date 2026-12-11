@@ -4,24 +4,49 @@ import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import AppUpdates from './AppUpdates.vue'
 import ManualPlanner from './ManualPlanner.vue'
 import WeeklyExcel from './WeeklyExcel.vue'
-import type { SharedWorkbook } from './native'
+import { androidWorkbook, isAndroid, type SharedWorkbook } from './native'
 
 const page = ref<'excel' | 'manual'>('excel')
 const sharedWorkbook = shallowRef<SharedWorkbook>()
+let androidListener: ReturnType<typeof androidWorkbook.addListener> | undefined
+let mounted = false
 
-function receiveSharedWorkbook() {
-  const payload = window.DhsNative?.takeSharedWorkbook?.()
-  if (!payload) return
-
-  sharedWorkbook.value = JSON.parse(payload) as SharedWorkbook
+function showSharedWorkbook(workbook: SharedWorkbook) {
+  sharedWorkbook.value = workbook
   page.value = 'excel'
 }
 
+function receiveHarmonyWorkbook() {
+  const payload = window.DhsNative?.takeSharedWorkbook?.()
+  if (payload) showSharedWorkbook(JSON.parse(payload) as SharedWorkbook)
+}
+
+async function receiveAndroidWorkbook() {
+  try {
+    const { workbook } = await androidWorkbook.takeSharedWorkbook()
+    if (mounted && workbook) showSharedWorkbook(workbook)
+  } catch {
+    if (mounted) showSharedWorkbook({ error: '无法读取分享的 Excel，请重新分享文件。' })
+  }
+}
+
 onMounted(() => {
-  window.addEventListener('dhs-shared-workbook', receiveSharedWorkbook)
-  receiveSharedWorkbook()
+  mounted = true
+  if (isAndroid) {
+    androidListener = androidWorkbook.addListener('sharedWorkbookAvailable', receiveAndroidWorkbook)
+    void androidListener.then(() => {
+      if (mounted) void receiveAndroidWorkbook()
+    }).catch(() => {})
+    return
+  }
+  window.addEventListener('dhs-shared-workbook', receiveHarmonyWorkbook)
+  receiveHarmonyWorkbook()
 })
-onUnmounted(() => window.removeEventListener('dhs-shared-workbook', receiveSharedWorkbook))
+onUnmounted(() => {
+  mounted = false
+  window.removeEventListener('dhs-shared-workbook', receiveHarmonyWorkbook)
+  void androidListener?.then(listener => listener.remove()).catch(() => {})
+})
 </script>
 
 <template>

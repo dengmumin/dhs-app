@@ -5,7 +5,7 @@ import { dayMs, groups, inferWeek, iso, monday, parseIso, suggest } from './week
 import { fields, headers, readRows, writeRows } from './weekly-excel/workbook.js'
 import { saveWorkbook, shareWorkbook, workbookShareMode } from './weekly-excel/download'
 import type { GroupId, WorkbookRow, WorkbookValues } from './weekly-excel/types'
-import type { SharedWorkbook } from './native'
+import { isAndroid, type SharedWorkbook } from './native'
 
 const props = defineProps<{ sharedWorkbook?: SharedWorkbook }>()
 const emit = defineEmits<{ sharedHandled: [] }>()
@@ -28,7 +28,7 @@ const exportError = ref('')
 const exportStatus = ref('')
 const busy = ref<'reading' | 'saving' | 'sharing' | null>(null)
 const shareMode = workbookShareMode()
-const canReceiveChatFiles = !!window.DhsNative?.takeSharedWorkbook
+const canReceiveChatFiles = isAndroid || !!window.DhsNative?.takeSharedWorkbook
 const showChatHelp = ref(false)
 const dragging = ref(false)
 const draft = ref<(WorkbookValues & { group: GroupId | null })>()

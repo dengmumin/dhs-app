@@ -65,7 +65,7 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     steps:
-      - name: Load Android signing credentials
+      - name: Check Android signing configuration
         id: signing
         env:
           KEYSTORE: ${{ secrets.DHS_ANDROID_KEYSTORE_B64 }}
@@ -79,8 +79,6 @@ jobs:
             echo '::error::Both Android signing secrets must be set'
             exit 1
           fi
-          umask 077
-          echo "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/dhs-signing.p12"
           echo 'ready=true' >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: steps.signing.outputs.ready == 'true'
@@ -96,13 +94,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: android-actions/setup-android@v3
+        if: steps.signing.outputs.ready == 'true'
+        with:
+          packages: platforms;android-35 build-tools;35.0.0
       - name: Build signed APK
         if: steps.signing.outputs.ready == 'true'
         env:
           DHS_SIGNING_FILE: ${{ runner.temp }}/dhs-signing.p12
           DHS_SIGNING_PASSWORD: ${{ secrets.DHS_ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE: ${{ secrets.DHS_ANDROID_KEYSTORE_B64 }}
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 --decode > "$DHS_SIGNING_FILE"
+          unset KEYSTORE
           npm ci
           npm run android:sync
           cd android
